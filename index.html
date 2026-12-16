@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Parallel Bible</title>
-<meta name="claude:search" content="A two-column parallel Bible reader for iPad that shows the King James Version and the World English Bible side by side, aligned verse by verse. You pick a book and chapter, switch each column's translation, and change the text size. It has frosted glass bars over a soft pastel gradient, with a notes margin on the left and a ruled margin on the right for handwriting.">
+<meta name="claude:search" content="A two-column parallel Bible reader for iPad that shows two translations side by side, aligned verse by verse: the King James Version, World English Bible, Berean Standard Bible, American Standard Version, or the ESV online with your own key. You can highlight, underline or bold a verse or chosen words, type notes in the left margin, and back them up to a file. It has frosted glass bars over a soft pastel gradient, with a notes margin on the left and a ruled margin on the right for handwriting.">
 <meta name="theme-color" content="#e9e1f7">
 <link rel="stylesheet" href="app.css">
 </head>
@@ -35,7 +35,25 @@
   <button id="aPlus" aria-label="Larger text"><span class="a">A</span><span class="pm">+</span></button>
   <span class="sep"></span>
   <button id="next" aria-label="Next chapter"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+  <span class="sep"></span>
+  <button id="more" aria-label="Settings and backup" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/></svg></button>
 </nav>
+
+<div id="mark" class="mark glass" hidden role="toolbar" aria-label="Mark-up">
+  <span id="markLbl" class="mlbl"></span>
+  <button data-tool="h1" class="sw" aria-label="Yellow highlight" aria-pressed="false"><i style="background:var(--h1s)"></i></button>
+  <button data-tool="h2" class="sw" aria-label="Green highlight" aria-pressed="false"><i style="background:var(--h2s)"></i></button>
+  <button data-tool="h3" class="sw" aria-label="Blue highlight" aria-pressed="false"><i style="background:var(--h3s)"></i></button>
+  <button data-tool="h4" class="sw" aria-label="Pink highlight" aria-pressed="false"><i style="background:var(--h4s)"></i></button>
+  <span class="sep"></span>
+  <button data-tool="u" aria-label="Underline" aria-pressed="false"><span class="ic u">U</span></button>
+  <button data-tool="b" aria-label="Bold" aria-pressed="false"><span class="ic b">B</span></button>
+  <button data-tool="note" aria-label="Add or edit note"><svg viewBox="0 0 24 24"><path d="M5 19l1-4L16 5l3 3L9 18zM14 7l3 3"/></svg></button>
+  <button data-tool="clear" aria-label="Remove marks"><svg viewBox="0 0 24 24"><path d="M4 20h16M7 16l-3-3 8-8 6 6-5 5zM10 9l6 6"/></svg></button>
+  <span class="sep"></span>
+  <button data-tool="close" class="done">Done</button>
+</div>
+<div id="toast" class="toast glass" role="status" hidden></div>
 
 <div id="sheet" class="scrim" hidden>
   <section class="sheet glass" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">

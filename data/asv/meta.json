@@ -1,0 +1,6 @@
+{
+ "code": "ASV",
+ "name": "American Standard Version (1901)",
+ "license": "Public domain",
+ "source": "CrossWire SWORD ASV module, via github.com/scrollmapper/bible_databases formats/json/ASV.json; Psalm titles split using the Biola Unbound ASV (github.com/seven1m/open-bibles eng-asv.zefania.xml)"
+}
