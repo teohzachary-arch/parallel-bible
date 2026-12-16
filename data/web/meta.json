@@ -1,0 +1,6 @@
+{
+ "code": "WEB",
+ "name": "World English Bible",
+ "license": "Public domain",
+ "source": "eBible.org eng-web, via github.com/seven1m/open-bibles eng-web.usfx.xml"
+}

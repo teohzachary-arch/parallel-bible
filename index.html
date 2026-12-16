@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Parallel Bible</title>
+<meta name="claude:search" content="A two-column parallel Bible reader for iPad that shows the King James Version and the World English Bible side by side, aligned verse by verse. You pick a book and chapter, switch each column's translation, and change the text size. It has frosted glass bars over a soft pastel gradient, with a notes margin on the left and a ruled margin on the right for handwriting.">
+<meta name="theme-color" content="#e9e1f7">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top glass">
+  <button id="title" class="title" aria-haspopup="dialog" aria-label="Choose book and chapter">
+    <span id="tBook">Loading</span> <span id="tCh"></span>
+  </button>
+  <span id="tSub" class="sub"></span>
+</header>
+
+<main class="page">
+  <div class="cols glass-soft">
+    <div class="mh">Notes</div>
+    <label class="th"><span class="sr">Left column translation</span><select id="selL"></select></label>
+    <label class="th"><span class="sr">Right column translation</span><select id="selR"></select></label>
+    <div class="mh">Ink</div>
+  </div>
+  <div id="rows" class="rows" aria-live="polite"></div>
+  <p id="err" class="err" hidden></p>
+</main>
+
+<nav class="dock glass" aria-label="Reading controls">
+  <button id="prev" aria-label="Previous chapter"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <button id="books" class="wide" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><path d="M5 4.5h5.5a2 2 0 012 2V20a1.6 1.6 0 00-1.6-1.6H5zM19 4.5h-4.5a2 2 0 00-2 2V20a1.6 1.6 0 011.6-1.6H19z"/></svg><span>Books</span></button>
+  <span class="sep"></span>
+  <button id="aMinus" aria-label="Smaller text"><span class="a sm">A</span><span class="pm">−</span></button>
+  <button id="aPlus" aria-label="Larger text"><span class="a">A</span><span class="pm">+</span></button>
+  <span class="sep"></span>
+  <button id="next" aria-label="Next chapter"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+</nav>
+
+<div id="sheet" class="scrim" hidden>
+  <section class="sheet glass" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <div class="sheet-h">
+      <button id="back" class="ghost" aria-label="Back to books" hidden><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <h2 id="sheetTitle">Books</h2>
+      <button id="close" class="ghost" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div id="sheetBody" class="sheet-b"></div>
+  </section>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
