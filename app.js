@@ -51,7 +51,7 @@ async function dbInit() {
   try { DB.db = await idbOpen(); (await idbRun('readonly', s => s.getAll())).forEach(r => ANN.set(r.k, r)); }
   catch { DB.db = null; toast('Notes and marks can’t be saved in this browser mode. They’ll last until you close the page.'); }
 }
-const isEmpty = r => r.k[0] === 'v' ? !(r.marks && (r.marks.h || r.marks.u || r.marks.b)) && !(r.note && r.note.trim()) : !(r.spans && r.spans.length);
+const isEmpty = r => r.k[0] === 'n' ? !((r.title || '').trim() || (r.body || '').trim()) : r.k[0] === 't' ? !(r.body || '').trim() : r.k[0] === 'v' ? !(r.marks && (r.marks.h || r.marks.u || r.marks.b)) && !(r.note && r.note.trim()) : !(r.spans && r.spans.length);
 async function persistOnce() {
   if (DB.asked || !navigator.storage || !navigator.storage.persist) return;
   DB.asked = true;
@@ -104,11 +104,18 @@ function cell(tr, ch, n) {
   const w = ANN.get(wkey(tr, n));
   return num + `<span class="t" data-t="${tr}" data-v="${n}">${verseHTML(v, w && w.spans)}</span>`;
 }
+const fmtDate = t => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+const fmtWhen = t => `${fmtDate(t)}, ${new Date(t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`;
+function stampHTML(r) {
+  const c = r.nc || r.at; if (!c) return '';
+  const e = r.ne && r.ne - c > 60000 ? ` · edited ${esc(fmtWhen(r.ne))}` : '';
+  return `<div class="nts">${esc(fmtWhen(c))}${e}</div>`;
+}
 function rowHTML(n) {
   const r = ANN.get(vkey(n)), m = (r && r.marks) || {};
   const cls = ['row'];
   if (m.h) cls.push('vh' + m.h); if (m.u) cls.push('vu'); if (m.b) cls.push('vb'); if (SEL === n) cls.push('sel');
-  const note = r && r.note && r.note.trim() ? `<div class="nt">${esc(r.note)}</div>` : '';
+  const note = r && r.note && r.note.trim() ? `<div class="nt">${esc(r.note)}</div>${stampHTML(r)}` : '';
   return `<div class="${cls.join(' ')}" id="v${n}" data-v="${n}"><div class="note">${note}</div><div class="tx" lang="en">${cell(CUR.l.tr, CUR.l.ch, n)}</div><div class="tx" lang="en">${cell(CUR.r.tr, CUR.r.ch, n)}</div><div class="ink"></div></div>`;
 }
 function paintRow(n) {
@@ -299,13 +306,17 @@ function editNote(n) {
     clearTimeout(tm);
     const r = ANN.get(k) || { k, marks: {}, note: '' };
     const note = ta.value.replace(/\s+$/, '');
-    if ((r.note || '') !== note) saveRec({ k, marks: r.marks || {}, note });
+    if ((r.note || '') === note) return;
+    const now = Date.now(), rec = { k, marks: r.marks || {}, note };
+    if (note.trim()) { rec.nc = r.nc || now; rec.ne = now; }
+    saveRec(rec);
   };
   ta.addEventListener('input', () => { grow(ta); clearTimeout(tm); tm = setTimeout(commit, 500); });
   ta.addEventListener('blur', () => { commit(); if (k === vkey(n)) { c.innerHTML = ''; paintRow(n); } });
 }
 
 /* ---------- settings, backup and restore ---------- */
+const VALID_N = /^n\|[a-z0-9]{6,32}$/, VALID_T = /^t\|[a-z0-9]{6,32}$/;
 const VALID_W = /^w\|[a-z]{3}\|[0-9A-Z]{3}\.\d{1,3}\.\d{1,3}$/, VALID_V = /^v\|[0-9A-Z]{3}\.\d{1,3}\.\d{1,3}$/;
 function cleanRec(r) {
   if (!r || typeof r.k !== 'string') return null;
@@ -313,8 +324,17 @@ function cleanRec(r) {
   if (VALID_V.test(r.k)) {
     const m = r.marks || {}, marks = {};
     if ([1, 2, 3, 4].includes(m.h)) marks.h = m.h; if (m.u === true) marks.u = true; if (m.b === true) marks.b = true;
-    return { k: r.k, marks, note: typeof r.note === 'string' ? r.note.slice(0, 20000) : '', at };
+    const out = { k: r.k, marks, note: typeof r.note === 'string' ? r.note.slice(0, 20000) : '', at };
+    if (Number.isFinite(r.nc)) out.nc = r.nc; if (Number.isFinite(r.ne)) out.ne = r.ne;
+    return out;
   }
+  const str = (x, n) => typeof x === 'string' ? x.slice(0, n) : '';
+  if (VALID_N.test(r.k)) {
+    const out = { k: r.k, title: str(r.title, 300), body: str(r.body, 100000), created: Number.isFinite(r.created) ? r.created : at, at };
+    if (r.ref && typeof r.ref.book === 'string' && /^[0-9A-Z]{3}$/.test(r.ref.book) && Number.isInteger(r.ref.ch)) out.ref = { book: r.ref.book, ch: r.ref.ch };
+    return out;
+  }
+  if (VALID_T.test(r.k)) return { k: r.k, name: str(r.name, 120) || 'Template', body: str(r.body, 20000), at };
   if (VALID_W.test(r.k) && Array.isArray(r.spans)) {
     const spans = r.spans.filter(x => x && Number.isInteger(x.s) && Number.isInteger(x.e) && x.s >= 0 && x.e > x.s && TOOLS.includes(x.m)).map(x => ({ s: x.s, e: x.e, m: x.m }));
     return { k: r.k, spans, at };
@@ -356,12 +376,13 @@ async function storageLine() {
   return items + ' Safari may clear website data you haven’t used for 7 days. Adding the app to your Home Screen avoids that, and a backup keeps a copy.';
 }
 async function openSettings() {
+  flushNote(); SHEET = 'settings';
   $('#sheetTitle').textContent = 'Settings'; $('#back').hidden = true;
   $('#sheetBody').innerHTML = `<div class="set">
     <h3>Offline reading</h3><p id="stOff" class="hint"></p>
     <h3>Saving</h3><p id="stSave" class="hint"></p>
     <div class="btns"><button class="btn" id="exp">Export backup</button><label class="btn">Import backup<input type="file" id="imp" accept="application/json,.json" class="sr"></label></div>
-    <p class="hint">A backup holds your notes, highlights, underlines and bold marks in one JSON file. Importing adds what’s in the file and keeps anything newer on this device.</p>
+    <p class="hint">A backup holds your margin notes, study notes, templates, highlights, underlines and bold marks in one JSON file. Importing adds what’s in the file and keeps anything newer on this device.</p>
   </div>`;
   $('#sheet').hidden = false;
   offlineLine();
@@ -412,9 +433,90 @@ function startOffline() {
   addEventListener('online', go);
 }
 
+/* ---------- study notes and templates ---------- */
+let SHEET = 'books', NOTE_FLUSH = null;
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const byType = t => [...ANN.values()].filter(r => r.k[0] === t);
+const STARTER = { k: 't|starter0', name: 'Observation · Application · Prayer', body: 'Passage:\n\nObservation\n\n\nApplication\n\n\nPrayer\n', at: 0 };
+function templates() {
+  const t = byType('t').sort((a, b) => a.name.localeCompare(b.name));
+  if (!store.get('pb.starter', false) && !ANN.has(STARTER.k)) t.unshift(STARTER);
+  return t;
+}
+function flushNote() { if (NOTE_FLUSH) { NOTE_FLUSH(); NOTE_FLUSH = null; } }
+function openNotes() { showNotes(); $('#sheet').hidden = false; $('#close').focus(); }
+function showNotes() {
+  flushNote(); SHEET = 'notes';
+  $('#sheetTitle').textContent = 'Study notes'; $('#back').hidden = true;
+  const notes = byType('n').sort((a, b) => b.at - a.at);
+  const tps = templates();
+  const snip = n => esc((n.body || '').replace(/\s+/g, ' ').trim().slice(0, 140));
+  $('#sheetBody').innerHTML = `<div class="set">
+    <div class="btns"><button class="btn pri" data-n="new">New note</button>${tps.length ? `<label class="btn sel">From template<select id="fromTpl" aria-label="New note from a template"><option value="">Choose a template</option>${tps.map(t => `<option value="${esc(t.k)}">${esc(t.name)}</option>`).join('')}</select></label>` : ''}</div>
+    ${notes.length ? `<ul class="nlist">${notes.map(n => `<li><button data-n="${esc(n.k)}"><b>${esc(n.title || 'Untitled note')}</b><span>${snip(n) || 'No text yet'}</span><small>${n.ref && bookInfo(n.ref.book) ? esc(`${bookInfo(n.ref.book).name} ${n.ref.ch} · `) : ''}Edited ${esc(fmtWhen(n.at))}</small></button></li>`).join('')}</ul>` : '<p class="hint">No study notes yet. Notes here aren’t tied to one verse, so they suit longer studies, sermon notes or a topic you’re following.</p>'}
+    ${tps.length ? `<h3>Templates</h3><ul class="tlist">${tps.map(t => `<li><span>${esc(t.name)}</span><button class="ghost" data-tdel="${esc(t.k)}" aria-label="Delete template ${esc(t.name)}"><svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/></svg></button></li>`).join('')}</ul>` : ''}
+  </div>`;
+  $('#sheetBody').scrollTop = 0;
+}
+function newNote(body = '') {
+  const r = { k: 'n|' + newId(), title: '', body, created: Date.now(), ref: { book: S.book, ch: S.ch } };
+  editStudy(r, true);
+}
+function editStudy(r, fresh = false) {
+  SHEET = 'note';
+  $('#sheetTitle').textContent = fresh ? 'New note' : 'Edit note'; $('#back').hidden = false;
+  const from = r.ref && bookInfo(r.ref.book);
+  $('#sheetBody').innerHTML = `<div class="set editor">
+    <input id="nTitle" class="ntitle" placeholder="Title" aria-label="Note title" value="${esc(r.title || '')}">
+    <textarea id="nBody" class="nbody" aria-label="Note text" placeholder="Write your note">${esc(r.body || '')}</textarea>
+    <p class="hint" id="nStamp">${r.at ? `Started ${esc(fmtWhen(r.created || r.at))} · edited ${esc(fmtWhen(r.at))}` : 'Saved on this device as you type.'}</p>
+    <div class="btns">${from ? `<button class="btn" data-n="goto">Open ${esc(from.name)} ${r.ref.ch}</button>` : ''}<button class="btn" data-n="tpl">Save as template</button><button class="btn danger" data-n="del">Delete note</button></div>
+  </div>`;
+  const ti = $('#nTitle'), ta = $('#nBody');
+  const grow2 = () => { ta.style.height = 'auto'; ta.style.height = Math.max(260, ta.scrollHeight + 2) + 'px'; };
+  grow2(); (fresh && !r.body ? ti : ta).focus();
+  let tm = 0, cur = r;
+  const commit = () => {
+    clearTimeout(tm);
+    const title = ti.value.trim(), body = ta.value.replace(/\s+$/, '');
+    if (title === (cur.title || '') && body === (cur.body || '')) return;
+    cur = Object.assign({}, cur, { title, body }); saveRec(cur);
+    const st = $('#nStamp'); if (st && cur.at) st.textContent = `Started ${fmtWhen(cur.created || cur.at)} · edited ${fmtWhen(cur.at)}`;
+  };
+  NOTE_FLUSH = commit;
+  const later = () => { clearTimeout(tm); tm = setTimeout(commit, 500); };
+  ti.addEventListener('input', later); ta.addEventListener('input', () => { grow2(); later(); });
+  $('#sheetBody .editor').addEventListener('click', e => {
+    const b = e.target.closest('button[data-n]'); if (!b) return;
+    if (b.dataset.n === 'goto') { commit(); NOTE_FLUSH = null; closeSheet(); go(cur.ref.book, cur.ref.ch); }
+    else if (b.dataset.n === 'tpl') {
+      commit();
+      const name = prompt('Name this template', ti.value.trim() || 'My template');
+      if (name === null) return;
+      saveRec({ k: 't|' + newId(), name: name.trim().slice(0, 120) || 'Template', body: ta.value });
+      toast(`Template “${name.trim() || 'Template'}” saved.`);
+    } else if (b.dataset.n === 'del') {
+      if (!confirm('Delete this note? This can’t be undone unless you have a backup.')) return;
+      NOTE_FLUSH = null; clearTimeout(tm); saveRec({ k: cur.k, title: '', body: '' }); showNotes();
+    }
+  });
+}
+function notesClick(e) {
+  const d = e.target.closest('button[data-tdel]');
+  if (d) {
+    const k = d.dataset.tdel;
+    if (!confirm('Delete this template? Notes made from it stay as they are.')) return;
+    if (k === STARTER.k) store.set('pb.starter', true); else saveRec({ k, name: '', body: '' });
+    showNotes(); return;
+  }
+  const b = e.target.closest('button[data-n]'); if (!b) return;
+  if (b.dataset.n === 'new') newNote();
+  else { const r = ANN.get(b.dataset.n); if (r) editStudy(r); }
+}
+
 /* ---------- book and chapter sheet ---------- */
-function openSheet() { showBooks(); $('#sheet').hidden = false; $('#close').focus(); }
-function closeSheet() { $('#sheet').hidden = true; $('#title').focus(); }
+function openSheet() { SHEET = 'books'; showBooks(); $('#sheet').hidden = false; $('#close').focus(); }
+function closeSheet() { flushNote(); if (SHEET !== 'books') SHEET = 'books'; $('#sheet').hidden = true; $('#title').focus(); }
 function showBooks() {
   $('#sheetTitle').textContent = 'Books'; $('#back').hidden = true;
   const btn = b => `<button data-b="${b.id}"${b.id === S.book ? ' aria-current="true"' : ''}>${esc(b.name)}</button>`;
@@ -455,9 +557,15 @@ async function init() {
   $('#books').addEventListener('click', openSheet);
   $('#more').addEventListener('click', openSettings);
   $('#close').addEventListener('click', closeSheet);
-  $('#back').addEventListener('click', showBooks);
+  $('#back').addEventListener('click', () => { if (SHEET === 'note') showNotes(); else showBooks(); });
+  $('#notes').addEventListener('click', openNotes);
+  $('#sheetBody').addEventListener('change', e => {
+    if (e.target.id !== 'fromTpl' || !e.target.value) return;
+    const t = templates().find(x => x.k === e.target.value); if (t) newNote(t.body);
+  });
   $('#sheet').addEventListener('click', e => { if (e.target === e.currentTarget) closeSheet(); });
   $('#sheetBody').addEventListener('click', e => {
+    if (SHEET === 'notes') { notesClick(e); return; }
     const t = e.target.closest('button[data-b]'); if (!t) return;
     if (t.dataset.c) { closeSheet(); go(t.dataset.b, +t.dataset.c); } else showChapters(t.dataset.b);
   });
