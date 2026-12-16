@@ -6,10 +6,8 @@ const store = {
   del(k) { try { localStorage.removeItem(k); } catch {} }
 };
 const S = Object.assign({ left: 'kjv', right: 'web', book: 'GEN', ch: 1, fs: 19 }, store.get('pb.prefs', {}));
-S.esvPart = 0;
 let IDX = null, CUR = null, SEL = 0, WSEL = null, wselTimer = 0;
 const cache = new Map();
-const ESV = { id: 'esv', code: 'ESV', name: 'English Standard Version (online)' };
 const TOOLS = ['h1', 'h2', 'h3', 'h4', 'u', 'b'];
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -118,58 +116,7 @@ function paintRow(n) {
   if (el && !el.querySelector('textarea')) el.outerHTML = rowHTML(n);
 }
 
-/* ---------- ESV, online only, through the ESV API ---------- */
-const esvCache = new Map(), esvPending = new Map();
-function esvRemember(ck, book, cnt, lim, data) {
-  esvCache.set(ck, { book, cnt, data });
-  const sum = f => [...esvCache.values()].filter(f).reduce((a, x) => a + x.cnt, 0);
-  for (const [k, x] of [...esvCache]) if (k !== ck && x.book === book && sum(y => y.book === book) > lim) esvCache.delete(k);
-  for (const [k] of [...esvCache]) if (k !== ck && sum(() => true) > 500) esvCache.delete(k);
-}
-function esvClean(s) {
-  return s.replace(/\r/g, '').replace(/\(ESV\)\s*$/, '').split('\n').map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n');
-}
-async function esvChapter(book, ch, part) {
-  const key = store.get('pb.esv', '');
-  if (!key) return { blank: true, v: [], msg: 'Add your ESV API key in Settings to read the ESV here.', act: 'settings' };
-  const kjv = await bookFile('kjv', book);
-  const total = kjv.chapters.reduce((a, c) => a + c.v.length, 0);
-  const lim = Math.min(500, Math.floor(total / 2));
-  const n = kjv.chapters[ch - 1].v.length;
-  const parts = Math.ceil(n / lim); part = Math.min(part, parts - 1);
-  const a = part * lim + 1, b = Math.min(n, (part + 1) * lim);
-  const ck = `${book}.${ch}.${part}`;
-  if (esvCache.has(ck)) { const x = esvCache.get(ck); esvCache.delete(ck); esvCache.set(ck, x); return x.data; }
-  if (esvPending.has(ck)) return esvPending.get(ck);
-  if (!navigator.onLine) return { blank: true, v: [], msg: 'The ESV needs an internet connection. It isn’t kept for offline reading.' };
-  const bn = IDX.books.findIndex(x => x.id === book) + 1;
-  const vid = v => String(bn).padStart(2, '0') + String(ch).padStart(3, '0') + String(v).padStart(3, '0');
-  const q = parts === 1 ? `${bookInfo(book).name} ${ch}` : `${vid(a)}-${vid(b)}`;
-  const p = new URLSearchParams({ q, 'include-passage-references': 'false', 'include-verse-numbers': 'true', 'include-first-verse-numbers': 'true', 'include-footnotes': 'false', 'include-footnote-body': 'false', 'include-headings': 'false', 'include-short-copyright': 'false', 'include-copyright': 'false', 'include-passage-horizontal-lines': 'false', 'include-heading-horizontal-lines': 'false', 'include-selahs': 'true', 'indent-paragraphs': '0', 'indent-poetry': 'false', 'indent-declares': '0', 'indent-psalm-doxology': '0', 'line-length': '0' });
-  const job = (async () => {
-    let res;
-    try { res = await fetch('https://api.esv.org/v3/passage/text/?' + p, { headers: { Authorization: 'Token ' + key } }); }
-    catch { return { blank: true, v: [], msg: 'The ESV couldn’t be reached. Check your connection and try again.' }; }
-    if (res.status === 401 || res.status === 403) return { blank: true, v: [], msg: 'The ESV key wasn’t accepted. Check it in Settings.', act: 'settings' };
-    if (res.status === 429) return { blank: true, v: [], msg: 'The ESV has had too many requests for now. Try again in a minute.' };
-    if (!res.ok) return { blank: true, v: [], msg: 'The ESV couldn’t be loaded just now. Try again later.' };
-    const j = await res.json();
-    const segs = (j.passages || []).join('\n').split(/\[(\d+)\]/);
-    const v = [], h = {};
-    for (let i = 1; i < segs.length; i += 2) v[+segs[i] - 1] = esvClean(segs[i + 1] || '');
-    const first = segs.length > 1 ? +segs[1] : 0, pre = esvClean(segs[0] || '');
-    if (pre && first) h[first] = pre.replace(/\n/g, ' ');
-    const len = Math.max(n, v.length);
-    for (let i = 0; i < len; i++) if (v[i] === undefined) v[i] = (i + 1 < a || i + 1 > b) ? '~' : null;
-    const data = { v, h, parts: parts > 1 ? { part, parts, a, b, lim } : null };
-    esvRemember(ck, book, b - a + 1, lim, data);
-    return data;
-  })();
-  esvPending.set(ck, job);
-  try { return await job; } finally { esvPending.delete(ck); }
-}
 async function getChapter(tr, book, ch) {
-  if (tr === 'esv') return esvChapter(book, ch, S.esvPart);
   const d = await bookFile(tr, book);
   return d.chapters[ch - 1] || { v: [] };
 }
@@ -185,7 +132,7 @@ async function render(scroll = true) {
   const last = IDX.books[IDX.books.length - 1];
   $('#next').disabled = S.book === last.id && S.ch === last.chapters;
   $('#err').hidden = true;
-  const key = `${S.book}.${S.ch}.${S.left}.${S.right}.${S.esvPart}`;
+  const key = `${S.book}.${S.ch}.${S.left}.${S.right}`;
   render.key = key;
   let L, R;
   try { [L, R] = await Promise.all([getChapter(S.left, S.book, S.ch), getChapter(S.right, S.book, S.ch)]); }
@@ -194,29 +141,21 @@ async function render(scroll = true) {
   CUR = { l: { tr: S.left, ch: L }, r: { tr: S.right, ch: R } };
   const n = Math.max(L.v.length, R.v.length);
   const hl = L.h || {}, hr = R.h || {};
-  const msg = c => c.msg ? `${esc(c.msg)}${c.act ? ' <button class="lnk" data-act="settings">Open Settings</button>' : ''}` : '';
   const out = [];
-  if (L.msg || R.msg) out.push(`<div class="hrow msgrow"><div class="note"></div><div class="tx">${msg(L)}</div><div class="tx">${msg(R)}</div><div class="ink"></div></div>`);
   for (let i = 1; i <= n; i++) {
     if (hl[i] || hr[i]) out.push(`<div class="hrow"><div class="note"></div><div class="tx">${hl[i] ? esc(hl[i]) : ''}</div><div class="tx">${hr[i] ? esc(hr[i]) : ''}</div><div class="ink"></div></div>`);
     out.push(rowHTML(i));
   }
-  const pt = (L.parts || R.parts);
-  if (pt) {
-    const o = pt.part === 0 ? 1 : 0, a = o * pt.lim + 1, z = Math.min(n, (o + 1) * pt.lim);
-    out.push(`<div class="hrow msgrow"><div class="note"></div><div class="tx wide">The ESV can show at most half of ${esc(b.name)} at a time. <button class="lnk" data-act="esvpart" data-p="${o}">Show verses ${a}–${z}</button></div><div class="ink"></div></div>`);
-  }
-  if (S.left === 'esv' || S.right === 'esv') out.push('<p class="esvc">Scripture quotations marked “ESV” are from the ESV® Bible (The Holy Bible, English Standard Version®), © 2001 by Crossway, a publishing ministry of Good News Publishers. Used by permission. All rights reserved. <a href="https://www.esv.org" target="_blank" rel="noopener">www.esv.org</a></p>');
   $('#rows').innerHTML = out.join('');
   if (SEL > n) SEL = 0;
   updateBar();
   if (scroll) window.scrollTo(0, 0);
   const bi = IDX.books.findIndex(x => x.id === S.book);
-  if (S.ch === b.chapters && IDX.books[bi + 1]) for (const tr of new Set([S.left, S.right, 'kjv'])) if (tr !== 'esv') bookFile(tr, IDX.books[bi + 1].id).catch(() => {});
+  if (S.ch === b.chapters && IDX.books[bi + 1]) for (const tr of new Set([S.left, S.right])) bookFile(tr, IDX.books[bi + 1].id).catch(() => {});
 }
 
 function go(book, ch, push = true) {
-  S.book = book; S.ch = ch; S.esvPart = 0; SEL = 0; WSEL = null; save();
+  S.book = book; S.ch = ch; SEL = 0; WSEL = null; save();
   const h = `#${book.toLowerCase()}-${ch}`;
   if (push && location.hash !== h) { try { history.replaceState(null, '', h); } catch { location.hash = h; } }
   render();
@@ -231,7 +170,7 @@ function fromHash() {
   if (!m) return false;
   const b = bookInfo(m[1].toUpperCase()); const c = +m[2];
   if (!b || c < 1 || c > b.chapters) return false;
-  S.book = b.id; S.ch = c; S.esvPart = 0; SEL = 0; return true;
+  S.book = b.id; S.ch = c; SEL = 0; return true;
 }
 function setFs(d) {
   S.fs = Math.min(30, Math.max(15, S.fs + d));
@@ -418,30 +357,59 @@ async function storageLine() {
 }
 async function openSettings() {
   $('#sheetTitle').textContent = 'Settings'; $('#back').hidden = true;
-  const k = store.get('pb.esv', '');
   $('#sheetBody').innerHTML = `<div class="set">
+    <h3>Offline reading</h3><p id="stOff" class="hint"></p>
     <h3>Saving</h3><p id="stSave" class="hint"></p>
     <div class="btns"><button class="btn" id="exp">Export backup</button><label class="btn">Import backup<input type="file" id="imp" accept="application/json,.json" class="sr"></label></div>
     <p class="hint">A backup holds your notes, highlights, underlines and bold marks in one JSON file. Importing adds what’s in the file and keeps anything newer on this device.</p>
-    <h3>ESV (online)</h3>
-    <label class="fld"><span>ESV API key</span><input id="esvKey" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste your key" value="${esc(k)}"></label>
-    <div class="btns"><button class="btn" id="esvSave">Save key</button><button class="btn" id="esvDel"${k ? '' : ' disabled'}>Remove key</button></div>
-    <p class="hint">Crossway gives free keys for non-commercial use at <a href="https://api.esv.org/" target="_blank" rel="noopener">api.esv.org</a>. Your key stays in this browser on this device. ESV text needs an internet connection and isn’t kept for offline reading.</p>
   </div>`;
   $('#sheet').hidden = false;
+  offlineLine();
+  if (!OFF.running && OFF.done < OFF.total && navigator.onLine) warmOffline();
   $('#stSave').textContent = await storageLine();
   $('#exp').addEventListener('click', exportAnn);
   $('#imp').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) importAnn(f).then(async () => { const s = $('#stSave'); if (s) s.textContent = await storageLine(); }); });
-  $('#esvSave').addEventListener('click', () => {
-    const v = $('#esvKey').value.trim();
-    if (!/^[A-Za-z0-9]{20,64}$/.test(v)) { toast('That doesn’t look like an ESV key. Copy it again from api.esv.org.'); return; }
-    store.set('pb.esv', v); esvCache.clear(); $('#esvDel').disabled = false; toast('ESV key saved on this device.');
-    if (S.left === 'esv' || S.right === 'esv') render(false);
-  });
-  $('#esvDel').addEventListener('click', () => {
-    store.del('pb.esv'); esvCache.clear(); $('#esvKey').value = ''; $('#esvDel').disabled = true; toast('ESV key removed.');
-    if (S.left === 'esv' || S.right === 'esv') render(false);
-  });
+}
+
+/* ---------- offline: service worker plus every Bible file in the cache ---------- */
+const DATA_CACHE = 'pb-data-v1';
+const OFF = { done: 0, total: 0, running: false, ok: 'serviceWorker' in navigator && 'caches' in window };
+function offlineText() {
+  if (!OFF.ok) return 'Offline reading isn’t available in this browser.';
+  if (!OFF.total) return 'Getting the Bible text ready for offline reading…';
+  if (OFF.done >= OFF.total) return `All ${IDX.translations.length} translations are saved on this device, so the app works with no internet.`;
+  return `Saving the Bible text for offline reading: ${OFF.done} of ${OFF.total} files.${OFF.running ? ' Keep the app open until this finishes.' : ' This carries on the next time you open the app online.'}`;
+}
+function offlineLine() { const el = $('#stOff'); if (el) el.textContent = offlineText(); }
+async function warmOffline() {
+  if (!OFF.ok || OFF.running) return;
+  OFF.running = true;
+  try {
+    await navigator.serviceWorker.ready;
+    const cache = await caches.open(DATA_CACHE);
+    const urls = ['data/index.json'];
+    for (const t of IDX.translations) for (const b of IDX.books) urls.push(`data/${t.id}/${b.id}.json`);
+    const todo = [];
+    OFF.done = 0; OFF.total = urls.length;
+    for (const u of urls) { if (await cache.match(new URL(u, location.href).href)) OFF.done++; else todo.push(u); }
+    offlineLine();
+    if (todo.length) persistOnce();
+    let i = 0;
+    const worker = async () => {
+      while (i < todo.length) {
+        const u = todo[i++];
+        try { await cache.add(new URL(u, location.href).href); OFF.done++; offlineLine(); } catch {}
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+  } catch {} finally { OFF.running = false; offlineLine(); }
+}
+function startOffline() {
+  if (!OFF.ok) return;
+  navigator.serviceWorker.register('sw.js').catch(() => { OFF.ok = false; offlineLine(); });
+  const go = () => { if (navigator.onLine) warmOffline(); };
+  setTimeout(go, 1500);
+  addEventListener('online', go);
 }
 
 /* ---------- book and chapter sheet ---------- */
@@ -470,15 +438,15 @@ async function init() {
   new ResizeObserver(() => document.documentElement.style.setProperty('--topH', top.offsetHeight + 'px')).observe(top);
   try { IDX = await getJSON('data/index.json'); }
   catch { $('#err').textContent = 'The Bible text could not be loaded. Check your connection and reload.'; $('#err').hidden = false; return; }
-  IDX.translations.push(ESV);
+  store.del('pb.esv');
   await dbInit();
   if (!bookInfo(S.book)) { S.book = 'GEN'; S.ch = 1; }
   if (!trName(S.left)) S.left = 'kjv';
   if (!trName(S.right)) S.right = 'web';
   fromHash();
   fillSelect($('#selL'), S.left); fillSelect($('#selR'), S.right);
-  $('#selL').addEventListener('change', e => { S.left = e.target.value; S.esvPart = 0; save(); render(false); });
-  $('#selR').addEventListener('change', e => { S.right = e.target.value; S.esvPart = 0; save(); render(false); });
+  $('#selL').addEventListener('change', e => { S.left = e.target.value; save(); render(false); });
+  $('#selR').addEventListener('change', e => { S.right = e.target.value; save(); render(false); });
   $('#prev').addEventListener('click', () => step(-1));
   $('#next').addEventListener('click', () => step(1));
   $('#aMinus').addEventListener('click', () => setFs(-1));
@@ -494,12 +462,6 @@ async function init() {
     if (t.dataset.c) { closeSheet(); go(t.dataset.b, +t.dataset.c); } else showChapters(t.dataset.b);
   });
   $('#rows').addEventListener('click', e => {
-    const act = e.target.closest('[data-act]');
-    if (act) {
-      if (act.dataset.act === 'settings') openSettings();
-      else if (act.dataset.act === 'esvpart') { S.esvPart = +act.dataset.p; SEL = 0; render(); }
-      return;
-    }
     if (e.target.closest('textarea,a,button')) return;
     const row = e.target.closest('.row'); if (!row) return;
     if (!getSelection().isCollapsed || WSEL) return;
@@ -527,6 +489,7 @@ async function init() {
   });
   addEventListener('hashchange', () => { if (fromHash()) { save(); render(); } });
   go(S.book, S.ch);
+  startOffline();
 }
 init();
 }
