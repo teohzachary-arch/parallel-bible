@@ -5,6 +5,7 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
   del(k) { try { localStorage.removeItem(k); } catch {} }
 };
+const HAD_PREFS = (() => { try { return localStorage.getItem('pb.prefs') !== null; } catch { return false; } })();
 const S = Object.assign({ left: 'kjv', right: 'web', book: 'GEN', ch: 1, fs: 19 }, store.get('pb.prefs', {}));
 let IDX = null, CUR = null, SEL = 0, WSEL = null, wselTimer = 0;
 const cache = new Map();
@@ -51,7 +52,7 @@ async function dbInit() {
   try { DB.db = await idbOpen(); (await idbRun('readonly', s => s.getAll())).forEach(r => ANN.set(r.k, r)); }
   catch { DB.db = null; toast('Notes and marks can’t be saved in this browser mode. They’ll last until you close the page.'); }
 }
-const isEmpty = r => r.k[0] === 'n' ? !((r.title || '').trim() || (r.body || '').trim()) : r.k[0] === 't' ? !(r.body || '').trim() : r.k[0] === 'v' ? !(r.marks && (r.marks.h || r.marks.u || r.marks.b)) && !(r.note && r.note.trim()) : !(r.spans && r.spans.length);
+const isEmpty = r => r.k[0] === 'i' ? !(r.s && r.s.length) : r.k[0] === 'n' ? !((r.title || '').trim() || (r.body || '').trim()) : r.k[0] === 't' ? !(r.body || '').trim() : r.k[0] === 'v' ? !(r.marks && (r.marks.h || r.marks.u || r.marks.b)) && !(r.note && r.note.trim()) : !(r.spans && r.spans.length);
 async function persistOnce() {
   if (DB.asked || !navigator.storage || !navigator.storage.persist) return;
   DB.asked = true;
@@ -120,7 +121,7 @@ function rowHTML(n) {
 }
 function paintRow(n) {
   const el = document.getElementById('v' + n);
-  if (el && !el.querySelector('textarea')) el.outerHTML = rowHTML(n);
+  if (el && !el.querySelector('textarea')) { el.outerHTML = rowHTML(n); inkLayout(); }
 }
 
 async function getChapter(tr, book, ch) {
@@ -153,10 +154,13 @@ async function render(scroll = true) {
     if (hl[i] || hr[i]) out.push(`<div class="hrow"><div class="note"></div><div class="tx">${hl[i] ? esc(hl[i]) : ''}</div><div class="tx">${hr[i] ? esc(hr[i]) : ''}</div><div class="ink"></div></div>`);
     out.push(rowHTML(i));
   }
-  $('#rows').innerHTML = out.join('');
+  $('#rows').innerHTML = out.join('') + '<svg id="inkLayer" class="inklayer" aria-label="Ink margin" role="img"></svg>';
+  inkBind();
   if (SEL > n) SEL = 0;
   updateBar();
-  if (scroll) window.scrollTo(0, 0);
+  if (scroll) window.scrollTo(0, render.y || 0);
+  render.y = 0;
+  inkLayout();
   const bi = IDX.books.findIndex(x => x.id === S.book);
   if (S.ch === b.chapters && IDX.books[bi + 1]) for (const tr of new Set([S.left, S.right])) bookFile(tr, IDX.books[bi + 1].id).catch(() => {});
 }
@@ -182,6 +186,7 @@ function fromHash() {
 function setFs(d) {
   S.fs = Math.min(30, Math.max(15, S.fs + d));
   document.documentElement.style.setProperty('--fs', S.fs + 'px');
+  if (CUR) inkLayout();
   $('#aMinus').disabled = S.fs <= 15; $('#aPlus').disabled = S.fs >= 30;
   save();
 }
@@ -317,6 +322,7 @@ function editNote(n) {
 
 /* ---------- settings, backup and restore ---------- */
 const VALID_N = /^n\|[a-z0-9]{6,32}$/, VALID_T = /^t\|[a-z0-9]{6,32}$/;
+const VALID_I = /^i\|[0-9A-Z]{3}\.\d{1,3}\.\d{1,3}$/;
 const VALID_W = /^w\|[a-z]{3}\|[0-9A-Z]{3}\.\d{1,3}\.\d{1,3}$/, VALID_V = /^v\|[0-9A-Z]{3}\.\d{1,3}\.\d{1,3}$/;
 function cleanRec(r) {
   if (!r || typeof r.k !== 'string') return null;
@@ -333,6 +339,10 @@ function cleanRec(r) {
     const out = { k: r.k, title: str(r.title, 300), body: str(r.body, 100000), created: Number.isFinite(r.created) ? r.created : at, at };
     if (r.ref && typeof r.ref.book === 'string' && /^[0-9A-Z]{3}$/.test(r.ref.book) && Number.isInteger(r.ref.ch)) out.ref = { book: r.ref.book, ch: r.ref.ch };
     return out;
+  }
+  if (VALID_I.test(r.k) && Array.isArray(r.s)) {
+    const s = r.s.slice(0, 2000).filter(x => x && [0, 1, 2].includes(x.c) && Array.isArray(x.p) && x.p.length >= 2 && x.p.length % 2 === 0 && x.p.length <= 8000 && x.p.every(Number.isInteger)).map(x => ({ c: x.c, p: x.p.slice() }));
+    return { k: r.k, s, at };
   }
   if (VALID_T.test(r.k)) return { k: r.k, name: str(r.name, 120) || 'Template', body: str(r.body, 20000), at };
   if (VALID_W.test(r.k) && Array.isArray(r.spans)) {
@@ -380,14 +390,17 @@ async function openSettings() {
   $('#sheetTitle').textContent = 'Settings'; $('#back').hidden = true;
   $('#sheetBody').innerHTML = `<div class="set">
     <h3>Offline reading</h3><p id="stOff" class="hint"></p>
+    <h3>Updates</h3><p class="hint">${esc(verLine())}</p>
+    <div class="btns"><button class="btn" id="clog">What’s new</button></div>
     <h3>Saving</h3><p id="stSave" class="hint"></p>
     <div class="btns"><button class="btn" id="exp">Export backup</button><label class="btn">Import backup<input type="file" id="imp" accept="application/json,.json" class="sr"></label></div>
-    <p class="hint">A backup holds your margin notes, study notes, templates, highlights, underlines and bold marks in one JSON file. Importing adds what’s in the file and keeps anything newer on this device.</p>
+    <p class="hint">A backup holds your margin notes, study notes, templates, Pencil ink, highlights, underlines and bold marks in one JSON file. Importing adds what’s in the file and keeps anything newer on this device.</p>
   </div>`;
   $('#sheet').hidden = false;
   offlineLine();
   if (!OFF.running && OFF.done < OFF.total && navigator.onLine) warmOffline();
   $('#stSave').textContent = await storageLine();
+  $('#clog').addEventListener('click', () => showChangelog(true));
   $('#exp').addEventListener('click', exportAnn);
   $('#imp').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) importAnn(f).then(async () => { const s = $('#stSave'); if (s) s.textContent = await storageLine(); }); });
 }
@@ -427,7 +440,12 @@ async function warmOffline() {
 }
 function startOffline() {
   if (!OFF.ok) return;
-  navigator.serviceWorker.register('sw.js').catch(() => { OFF.ok = false; offlineLine(); });
+  const hadCtl = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js').then(reg => {
+    const check = () => { if (navigator.onLine) reg.update().catch(() => {}); };
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+  }).catch(() => { OFF.ok = false; offlineLine(); });
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadCtl) reloadWhenIdle(); });
   const go = () => { if (navigator.onLine) warmOffline(); };
   setTimeout(go, 1500);
   addEventListener('online', go);
@@ -534,6 +552,171 @@ function fillSelect(sel, val) {
   sel.innerHTML = IDX.translations.map(t => `<option value="${t.id}"${t.id === val ? ' selected' : ''}>${esc(t.code)} · ${esc(t.name)}</option>`).join('');
 }
 
+
+/* ---------- updates and the changelog ---------- */
+const APP_VER = CHANGELOG[0].v;
+const clDate = d => fmtDate(new Date(d + 'T12:00:00+08:00'));
+const verLine = () => `Version ${APP_VER}, updated ${clDate(CHANGELOG[0].d)}. The app checks for updates whenever you open it online and installs them by itself.`;
+function showChangelog(fromSettings) {
+  flushNote(); SHEET = 'changelog';
+  $('#sheetTitle').textContent = 'What’s new'; $('#back').hidden = !fromSettings;
+  $('#back').setAttribute('aria-label', fromSettings ? 'Back to settings' : 'Back');
+  $('#sheetBody').innerHTML = `<div class="clog">${CHANGELOG.map(e => `<article><h3>Version ${esc(e.v)} <span>${esc(clDate(e.d))}</span></h3><ul>${e.items.map(i => `<li>${esc(i)}</li>`).join('')}</ul></article>`).join('')}</div>`;
+  $('#sheet').hidden = false; $('#close').focus();
+}
+function whatsNew() {
+  const seen = store.get('pb.ver', null);
+  store.set('pb.ver', APP_VER);
+  if (seen === APP_VER || (!seen && !HAD_PREFS && !ANN.size)) return;
+  const b = $('#whatsnew');
+  b.textContent = `Updated to version ${APP_VER}. See what’s new`; b.hidden = false;
+  b.onclick = () => { b.hidden = true; showChangelog(false); };
+  setTimeout(() => { b.hidden = true; }, 15000);
+}
+function busy() {
+  const a = document.activeElement;
+  return INK.cur || (a && a.matches && a.matches('textarea,input'));
+}
+function reloadWhenIdle() {
+  if (reloadWhenIdle.on) return;
+  reloadWhenIdle.on = true;
+  const tryNow = () => {
+    if (busy()) { setTimeout(tryNow, 2000); return; }
+    flushNote();
+    try { sessionStorage.setItem('pb.y', String(Math.round(scrollY))); } catch {}
+    setTimeout(() => location.reload(), 400);
+  };
+  tryNow();
+}
+
+/* ---------- Pencil ink in the right margin ---------- */
+// Each stroke belongs to the verse row where it starts. Points are stored relative to that
+// row's top-right area, in thousandths of the margin width, so ink follows its verse.
+const INK = { c: 0, erase: false, cur: null, undo: [], el: null };
+const ikey = n => `i|${S.book}.${S.ch}.${n}`;
+const inkPath = pts => {
+  if (pts.length < 4) return pts.length ? `M${pts[0]} ${pts[1]}l0.01 0` : '';
+  let d = `M${pts[0]} ${pts[1]}`;
+  for (let i = 2; i < pts.length - 2; i += 2) d += `Q${pts[i]} ${pts[i + 1]} ${((pts[i] + pts[i + 2]) / 2).toFixed(1)} ${((pts[i + 1] + pts[i + 3]) / 2).toFixed(1)}`;
+  return d + `L${pts[pts.length - 2]} ${pts[pts.length - 1]}`;
+};
+function inkGeom() {
+  const layer = INK.el, first = layer && $('#rows .row .ink');
+  if (!first || !first.offsetWidth) return null;
+  const w = first.offsetWidth, rows = {};
+  for (const r of document.querySelectorAll('#rows .row')) rows[r.dataset.v] = r.offsetTop;
+  return { w, x: first.offsetLeft, rows };
+}
+function inkLayout() {
+  const layer = INK.el; if (!layer || !CUR) return;
+  const g = inkGeom();
+  if (!g) { layer.innerHTML = ''; layer.style.display = 'none'; return; }
+  layer.style.display = '';
+  const h = $('#rows').clientHeight;
+  layer.style.left = g.x + 'px'; layer.style.width = g.w + 'px'; layer.style.height = h + 'px';
+  layer.setAttribute('viewBox', `0 0 ${g.w} ${h}`);
+  const lw = Math.max(1.6, g.w / 110).toFixed(2);
+  let out = '';
+  for (const n in g.rows) {
+    const r = ANN.get(ikey(n)); if (!r) continue;
+    r.s.forEach((st, i) => {
+      const px = [];
+      for (let j = 0; j < st.p.length; j += 2) px.push(+(st.p[j] * g.w / 1000).toFixed(1), +(g.rows[n] + st.p[j + 1] * g.w / 1000).toFixed(1));
+      out += `<path class="pen${st.c}" stroke-width="${lw}" data-k="${n}" data-i="${i}" d="${inkPath(px)}"/>`;
+    });
+  }
+  layer.innerHTML = out;
+}
+function inkBind() {
+  const layer = $('#inkLayer'); INK.el = layer; INK.cur = null;
+  const local = e => { const b = layer.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+  const ok = e => e.pointerType === 'pen' || (e.pointerType === 'mouse' && e.button === 0);
+  // Fingers scroll as usual; only the Pencil (or a mouse) draws.
+  layer.addEventListener('touchstart', e => { if ([...e.touches].some(t => t.touchType === 'stylus')) e.preventDefault(); }, { passive: false });
+  layer.addEventListener('touchmove', e => { if (INK.cur || [...e.touches].some(t => t.touchType === 'stylus')) e.preventDefault(); }, { passive: false });
+  layer.addEventListener('pointerdown', e => {
+    if (!ok(e)) return;
+    e.preventDefault();
+    try { layer.setPointerCapture(e.pointerId); } catch {}
+    if (INK.erase) { INK.cur = { erase: true, id: e.pointerId }; inkErase(local(e)); return; }
+    const g = inkGeom(); if (!g) return;
+    const [x, y] = local(e);
+    let n = null, top = 0;
+    for (const v in g.rows) if (g.rows[v] <= y + 0.5 && (n === null || g.rows[v] >= top)) { n = v; top = g.rows[v]; }
+    if (n === null) { n = Object.keys(g.rows)[0]; top = g.rows[n]; }
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('class', 'pen' + INK.c); path.setAttribute('stroke-width', Math.max(1.6, g.w / 110).toFixed(2));
+    layer.append(path);
+    INK.cur = { id: e.pointerId, n, top, w: g.w, px: [x, y], path };
+    path.setAttribute('d', inkPath(INK.cur.px));
+  });
+  layer.addEventListener('pointermove', e => {
+    const c = INK.cur; if (!c || e.pointerId !== c.id) return;
+    e.preventDefault();
+    const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+    for (const ev of (evs.length ? evs : [e])) {
+      const [x, y] = local(ev);
+      if (c.erase) { inkErase([x, y]); continue; }
+      const lx = c.px[c.px.length - 2], ly = c.px[c.px.length - 1];
+      if (Math.hypot(x - lx, y - ly) >= 1.2) c.px.push(+x.toFixed(1), +y.toFixed(1));
+    }
+    if (!c.erase) c.path.setAttribute('d', inkPath(c.px));
+  });
+  const end = e => {
+    const c = INK.cur; if (!c || e.pointerId !== c.id) return;
+    INK.cur = null;
+    if (c.erase) return;
+    const p = [];
+    for (let j = 0; j < c.px.length; j += 2) p.push(Math.round(c.px[j] * 1000 / c.w), Math.round((c.px[j + 1] - c.top) * 1000 / c.w));
+    const k = ikey(c.n), r = ANN.get(k) || { k, s: [] };
+    const st = { c: INK.c, p };
+    r.s = r.s.concat([st]);
+    saveRec(r); inkPush({ add: true, k, st });
+    inkLayout();
+  };
+  layer.addEventListener('pointerup', end);
+  layer.addEventListener('pointercancel', end);
+  layer.addEventListener('contextmenu', e => e.preventDefault());
+}
+function inkErase([x, y]) {
+  const hit = [...INK.el.querySelectorAll('path[data-k]')].find(pth => {
+    const len = pth.getTotalLength ? pth.getTotalLength() : 0;
+    for (let d = 0; d <= len; d += 4) { const pt = pth.getPointAtLength(d); if (Math.hypot(pt.x - x, pt.y - y) < 10) return true; }
+    return false;
+  });
+  if (!hit) return;
+  const k = ikey(hit.dataset.k), i = +hit.dataset.i, r = ANN.get(k); if (!r || !r.s[i]) return;
+  const st = r.s[i];
+  r.s = r.s.filter((_, j) => j !== i);
+  saveRec(r); inkPush({ add: false, k, st, i });
+  inkLayout();
+}
+function inkPush(a) { INK.undo.push(a); if (INK.undo.length > 100) INK.undo.shift(); inkTools.sync(); }
+function inkUndo() {
+  const a = INK.undo.pop(); if (!a) return;
+  const r = ANN.get(a.k) || { k: a.k, s: [] };
+  if (a.add) { const j = r.s.lastIndexOf(a.st); r.s = r.s.filter((_, i) => i !== (j >= 0 ? j : r.s.length - 1)); }
+  else { r.s = r.s.slice(); r.s.splice(Math.min(a.i, r.s.length), 0, a.st); }
+  saveRec(r); inkLayout(); inkTools.sync();
+}
+function inkTools() {
+  const pen = $('#inkPen'), er = $('#inkErase'), un = $('#inkUndo');
+  const names = ['Dark ink', 'Blue ink', 'Red ink'];
+  inkTools.sync = () => {
+    pen.dataset.c = INK.c; pen.setAttribute('aria-pressed', String(!INK.erase));
+    pen.setAttribute('aria-label', `Pen: ${names[INK.c]}. Tap again to change colour`);
+    er.setAttribute('aria-pressed', String(INK.erase)); un.disabled = !INK.undo.length;
+    document.body.classList.toggle('erasing', INK.erase);
+  };
+  pen.addEventListener('click', () => { if (INK.erase) INK.erase = false; else INK.c = (INK.c + 1) % 3; inkTools.sync(); });
+  er.addEventListener('click', () => { INK.erase = !INK.erase; inkTools.sync(); });
+  un.addEventListener('click', inkUndo);
+  inkTools.sync();
+  let t = 0; addEventListener('resize', () => { clearTimeout(t); t = setTimeout(inkLayout, 150); });
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => inkLayout());
+}
+inkTools.sync = () => {};
+
 async function init() {
   setFs(0);
   const top = $('.top');
@@ -557,7 +740,7 @@ async function init() {
   $('#books').addEventListener('click', openSheet);
   $('#more').addEventListener('click', openSettings);
   $('#close').addEventListener('click', closeSheet);
-  $('#back').addEventListener('click', () => { if (SHEET === 'note') showNotes(); else showBooks(); });
+  $('#back').addEventListener('click', () => { if (SHEET === 'note') showNotes(); else if (SHEET === 'changelog') openSettings(); else showBooks(); });
   $('#notes').addEventListener('click', openNotes);
   $('#sheetBody').addEventListener('change', e => {
     if (e.target.id !== 'fromTpl' || !e.target.value) return;
@@ -570,7 +753,7 @@ async function init() {
     if (t.dataset.c) { closeSheet(); go(t.dataset.b, +t.dataset.c); } else showChapters(t.dataset.b);
   });
   $('#rows').addEventListener('click', e => {
-    if (e.target.closest('textarea,a,button')) return;
+    if (e.target.closest('textarea,a,button,.inklayer')) return;
     const row = e.target.closest('.row'); if (!row) return;
     if (!getSelection().isCollapsed || WSEL) return;
     const n = +row.dataset.v;
@@ -596,8 +779,11 @@ async function init() {
     if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'ArrowRight') step(1);
   });
   addEventListener('hashchange', () => { if (fromHash()) { save(); render(); } });
+  try { const y = +sessionStorage.getItem('pb.y'); sessionStorage.removeItem('pb.y'); if (y > 0) render.y = y; } catch {}
+  inkTools();
   go(S.book, S.ch);
   startOffline();
+  whatsNew();
 }
 init();
 }

@@ -236,3 +236,26 @@ body::after{content:"";position:fixed;left:0;right:0;top:0;height:env(safe-area-
 .editor .nbody{width:100%;margin-top:10px;padding:14px;border:0;border-radius:16px;resize:none;color:var(--ink);font:400 17px/32px Newsreader,Georgia,serif;
   background:repeating-linear-gradient(to bottom,transparent 0 31px,var(--rule) 31px 32px) 0 13px/100% 32px,var(--sheet-a);box-shadow:inset 0 1px 3px var(--shadow),0 0 0 1px var(--line)}
 .editor .ntitle:focus,.editor .nbody:focus{outline:2px solid var(--accent);outline-offset:1px}
+/* Pencil ink */
+:root{--pen0:#24203a;--pen1:#2f56c9;--pen2:#c0284e}
+:root[data-theme=dark]{--pen0:#ece8f7;--pen1:#8fb0ff;--pen2:#ff8fab}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--pen0:#ece8f7;--pen1:#8fb0ff;--pen2:#ff8fab}}
+.inklayer{position:absolute;top:0;z-index:2;overflow:visible;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.inklayer path{fill:none;stroke-linecap:round;stroke-linejoin:round}
+.inklayer .pen0{stroke:var(--pen0)}.inklayer .pen1{stroke:var(--pen1)}.inklayer .pen2{stroke:var(--pen2)}
+body.erasing .inklayer{cursor:cell}
+.inkbar{display:flex;justify-content:flex-end;align-items:center;gap:4px;padding-top:6px;padding-bottom:6px}
+.ib{width:34px;height:34px;display:grid;place-items:center;border:0;border-radius:10px;background:transparent;color:var(--ink);cursor:pointer}
+.ib svg{width:20px;height:20px}
+.ib[aria-pressed=true]{background:linear-gradient(180deg,var(--glass-a),var(--glass-b));box-shadow:inset 0 1px 0 var(--rim),0 1px 3px var(--shadow)}
+.ib:disabled{opacity:.35;cursor:default}
+#inkPen i{width:16px;height:16px;border-radius:50%;background:var(--pen0);box-shadow:0 0 0 2px var(--hi)}
+#inkPen[data-c="1"] i{background:var(--pen1)}#inkPen[data-c="2"] i{background:var(--pen2)}
+.news{border:0;font:600 15px Inter,system-ui,sans-serif;color:var(--ink);cursor:pointer;top:auto;bottom:calc(96px + env(safe-area-inset-bottom))}
+.news[hidden]{display:none}
+.clog article{padding:4px 0 10px;border-bottom:1px solid var(--line)}
+.clog h3{margin:14px 0 6px;font-size:16px}
+.clog h3 span{font-weight:500;font-size:14px;color:var(--muted);margin-left:6px}
+.clog ul{margin:0;padding-left:20px;line-height:1.55}
+.clog li{margin:4px 0}
+@media (max-width:700px),(max-height:500px){.inklayer{display:none!important}}

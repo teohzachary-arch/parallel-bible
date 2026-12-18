@@ -20,8 +20,12 @@ The 66 books of the Protestant canon are included. Footnotes and cross-reference
 
 ## Offline use
 
-The app is a web app with a service worker. On the first visit it saves the app and all four translations (about 17 MB) in the browser, so after that it opens and reads with no internet. On iPad, add it to the Home Screen and open it from there once while online, because the Home Screen app keeps its own storage, separate from Safari.
+The app is a web app with a service worker. On the first visit it saves the app and all four translations (about 17 MB) in the browser, so after that it opens and reads with no internet. Each time it opens online it checks for a new version and installs it by itself. Settings > What’s new lists the changes, and changelog.js holds that list. On iPad, add it to the Home Screen and open it from there once while online, because the Home Screen app keeps its own storage, separate from Safari.
+
+## Pencil ink
+
+The right margin takes Apple Pencil (or a mouse on a computer). Fingers still scroll. Each stroke is tied to the verse beside where it starts, so it moves with that verse when the text size changes. The pen button changes colour, and there is an eraser and undo.
 
 ## Your notes
 
-Notes, highlights, underlines and bold marks are saved in the browser on your device (IndexedDB). They are never sent anywhere. Use Settings > Export backup to keep a copy.
+Notes, Pencil ink, highlights, underlines and bold marks are saved in the browser on your device (IndexedDB). They are never sent anywhere. Use Settings > Export backup to keep a copy.

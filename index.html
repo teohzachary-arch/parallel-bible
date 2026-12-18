@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Parallel Bible</title>
-<meta name="claude:search" content="A two-column parallel Bible reader for iPad that works fully offline once installed on the Home Screen. It shows two translations side by side, aligned verse by verse: the King James Version, World English Bible, Berean Standard Bible or American Standard Version. You can highlight, underline or bold a verse or chosen words, type notes in the left margin, and back them up to a file. The design is frosted glass over a soft pastel gradient.">
+<meta name="claude:search" content="A two-column parallel Bible reader for iPad that works fully offline once installed on the Home Screen. It shows two translations side by side, aligned verse by verse: the King James Version, World English Bible, Berean Standard Bible or American Standard Version. You can highlight, underline or bold a verse or chosen words, type notes in the left margin, write in the right margin with Apple Pencil, and back them up to a file. The design is frosted glass over a soft pastel gradient.">
 <meta name="theme-color" content="#e3d6f6" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1c1932" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -28,7 +28,11 @@
     <div class="mh">Notes</div>
     <label class="th"><span class="sr">Left column translation</span><select id="selL"></select></label>
     <label class="th"><span class="sr">Right column translation</span><select id="selR"></select></label>
-    <div class="mh">Ink</div>
+    <div class="mh inkbar" role="toolbar" aria-label="Ink tools">
+      <button id="inkPen" class="ib" aria-pressed="true"><i></i></button>
+      <button id="inkErase" class="ib" aria-pressed="false" aria-label="Eraser: touch a stroke to remove it"><svg viewBox="0 0 24 24"><path d="M4 20h16M7 16l-3-3 8-8 6 6-5 5zM10 9l6 6"/></svg></button>
+      <button id="inkUndo" class="ib" aria-label="Undo last ink change" disabled><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3"/></svg></button>
+    </div>
   </div>
   <div id="rows" class="rows" aria-live="polite"></div>
   <p id="err" class="err" hidden></p>
@@ -62,6 +66,7 @@
   <button data-tool="close" class="done">Done</button>
 </div>
 <div id="toast" class="toast glass" role="status" hidden></div>
+<button id="whatsnew" class="toast glass news" hidden></button>
 
 <div id="sheet" class="scrim" hidden>
   <section class="sheet glass" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
@@ -73,6 +78,7 @@
     <div id="sheetBody" class="sheet-b"></div>
   </section>
 </div>
+<script src="changelog.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

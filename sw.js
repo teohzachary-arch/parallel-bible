@@ -1,7 +1,7 @@
-const SHELL = 'pb-shell-v4';
+const SHELL = 'pb-shell-1.3';
 const DATA = 'pb-data-v1';
 const SHELL_FILES = [
-  './', 'index.html', 'app.css', 'app.js', 'manifest.webmanifest',
+  './', 'index.html', 'app.css', 'app.js', 'changelog.js', 'manifest.webmanifest',
   'fonts/newsreader-latin-opsz-normal.woff2', 'fonts/newsreader-latin-opsz-italic.woff2', 'fonts/inter-latin-wght-normal.woff2',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'data/index.json'
 ];
