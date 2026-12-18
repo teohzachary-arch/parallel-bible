@@ -1,5 +1,9 @@
 // Newest first. Each update adds one entry at the top, and sw.js gets the same version in its cache name.
 const CHANGELOG = [
+  { v: '1.4', d: '2026-12-18', items: [
+    'Search: find a word or a phrase in any of the four translations, or search your margin and study notes. Tap a result to jump to that verse.',
+    'Type a reference like John 3:16 or 1 Cor 13 in search to go straight there.'
+  ] },
   { v: '1.3', d: '2026-12-18', items: [
     'Write in the right margin with Apple Pencil, in three ink colours, with an eraser and undo. Your ink stays beside its verse when the text size changes.',
     'The app now updates itself when you open it online, and this What’s new page shows what changed.'

@@ -161,6 +161,7 @@ async function render(scroll = true) {
   if (scroll) window.scrollTo(0, render.y || 0);
   render.y = 0;
   inkLayout();
+  if (render.to) { const v = render.to; render.to = 0; const el = document.getElementById('v' + v); if (el) { if (el.scrollIntoView) el.scrollIntoView({ block: 'center' }); selectVerse(v); } }
   const bi = IDX.books.findIndex(x => x.id === S.book);
   if (S.ch === b.chapters && IDX.books[bi + 1]) for (const tr of new Set([S.left, S.right])) bookFile(tr, IDX.books[bi + 1].id).catch(() => {});
 }
@@ -553,6 +554,102 @@ function fillSelect(sel, val) {
 }
 
 
+/* ---------- search: a reference, the Bible text, or your notes ---------- */
+const FIND = { scope: null, q: '', run: 0, t: 0 };
+const norm = t => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’‘]/g, "'");
+const plainVerse = v => (v || '').replace(/[{}]/g, '').replace(/\n/g, ' ');
+function parseRef(q) {
+  const m = /^\s*([1-3]?\s*[a-z][a-z .]*?)\s*(\d{1,3})(?:\s*[:.]\s*(\d{1,3}))?\s*$/i.exec(q);
+  if (!m) return null;
+  const key = m[1].toLowerCase().replace(/[\s.]/g, '');
+  if (key.length < 2) return null;
+  const b = IDX.books.find(x => x.id.toLowerCase() === key) || IDX.books.find(x => x.name.toLowerCase().replace(/\s/g, '').startsWith(key));
+  if (!b) return null;
+  const ch = +m[2]; if (ch < 1 || ch > b.chapters) return null;
+  return { book: b.id, ch, v: m[3] ? +m[3] : 0, label: `${b.name} ${ch}${m[3] ? ':' + m[3] : ''}` };
+}
+function terms(q) {
+  const out = []; const re = /"([^"]+)"|(\S+)/g; let m;
+  while ((m = re.exec(q))) { const t = norm((m[1] || m[2]).trim()); if (t) out.push(t); }
+  return out;
+}
+function marked(text, ts) {
+  const low = norm(text), hits = [];
+  for (const t of ts) { let i = 0; while ((i = low.indexOf(t, i)) >= 0) { hits.push([i, i + t.length]); i += t.length; } }
+  hits.sort((a, b) => a[0] - b[0]);
+  let out = '', at = 0;
+  for (const [a, b] of hits) { if (a < at) continue; out += esc(text.slice(at, a)) + '<mark>' + esc(text.slice(a, b)) + '</mark>'; at = b; }
+  return out + esc(text.slice(at));
+}
+function openSearch() {
+  flushNote(); SHEET = 'search';
+  if (!FIND.scope) FIND.scope = S.left;
+  $('#sheetTitle').textContent = 'Search'; $('#back').hidden = true;
+  $('#sheetBody').innerHTML = `<div class="set find">
+    <div class="frow"><input id="fq" type="search" enterkeyhint="search" autocomplete="off" spellcheck="false" placeholder="A word, a phrase in quotes, or John 3:16" aria-label="Search" value="${esc(FIND.q)}">
+    <select id="fscope" aria-label="Where to search">${IDX.translations.map(t => `<option value="${t.id}"${t.id === FIND.scope ? ' selected' : ''}>${esc(t.code)}</option>`).join('')}<option value="notes"${FIND.scope === 'notes' ? ' selected' : ''}>My notes</option></select></div>
+    <p id="fstat" class="hint" role="status"></p><ul id="fres" class="slist"></ul></div>`;
+  $('#sheet').hidden = false;
+  const q = $('#fq');
+  q.addEventListener('input', () => { FIND.q = q.value; clearTimeout(FIND.t); FIND.t = setTimeout(runSearch, 280); });
+  q.addEventListener('keydown', e => { if (e.key === 'Enter') { clearTimeout(FIND.t); runSearch(); q.blur(); } });
+  $('#fscope').addEventListener('change', e => { FIND.scope = e.target.value; runSearch(); });
+  q.focus();
+  runSearch();
+}
+async function runSearch() {
+  const run = ++FIND.run, q = FIND.q.trim(), stat = $('#fstat'), list = $('#fres');
+  if (!stat) return;
+  const items = [], MAX = 300; let count = 0;
+  const ref = parseRef(q);
+  if (ref) items.push(`<li><button class="go" data-b="${ref.book}" data-c="${ref.ch}" data-v="${ref.v}"><b>Go to ${esc(ref.label)}</b></button></li>`);
+  const ts = terms(q).filter(t => t.length >= 2);
+  if (!ts.length || ref) {
+    list.innerHTML = items.join('');
+    stat.textContent = q ? '' : 'Search one translation at a time, or your margin and study notes. Put a phrase in quotes to keep the words together.';
+    return;
+  }
+  const has = txt => { const n = norm(txt); return ts.every(t => n.includes(t)); };
+  if (FIND.scope === 'notes') {
+    for (const r of ANN.values()) {
+      if (r.k[0] === 'v' && r.note && has(r.note)) {
+        const [b, c, v] = r.k.slice(2).split('.'); const bi = bookInfo(b); if (!bi) continue;
+        count++; items.push(`<li><button data-b="${b}" data-c="${c}" data-v="${v}"><b>${esc(`${bi.name} ${c}:${v}`)} · margin note</b><span>${marked(r.note.slice(0, 400), ts)}</span></button></li>`);
+      } else if (r.k[0] === 'n' && has(`${r.title || ''} ${r.body || ''}`)) {
+        count++; items.push(`<li><button data-sn="${esc(r.k)}"><b>${marked(r.title || 'Untitled note', ts)} · study note</b><span>${marked((r.body || '').replace(/\s+/g, ' ').slice(0, 400), ts)}</span></button></li>`);
+      }
+    }
+    list.innerHTML = items.join('');
+    stat.textContent = count ? `${count} ${count === 1 ? 'note matches' : 'notes match'}.` : 'None of your notes match.';
+    return;
+  }
+  const tr = FIND.scope, code = trName(tr).code;
+  stat.textContent = `Searching ${code}…`;
+  for (let i = 0; i < IDX.books.length; i++) {
+    const b = IDX.books[i];
+    let d; try { d = await bookFile(tr, b.id); } catch { continue; }
+    if (run !== FIND.run) return;
+    d.chapters.forEach((ch, ci) => (ch.v || []).forEach((raw, vi) => {
+      if (!raw || raw[0] === '@' || raw === '~') return;
+      const txt = plainVerse(raw);
+      if (!has(txt)) return;
+      count++;
+      if (count <= MAX) items.push(`<li><button data-b="${b.id}" data-c="${ci + 1}" data-v="${vi + 1}"><b>${esc(`${b.name} ${ci + 1}:${vi + 1}`)}</b><span lang="en">${marked(txt, ts)}</span></button></li>`);
+    }));
+    if (i % 6 === 5) { stat.textContent = `Searching ${code}… ${b.name}`; await new Promise(r => setTimeout(r, 0)); if (run !== FIND.run) return; }
+  }
+  list.innerHTML = items.join('');
+  stat.textContent = count ? `${count} ${count === 1 ? 'verse' : 'verses'} in ${code}${count > MAX ? `, showing the first ${MAX}. Add a word to narrow it down.` : '.'}` : `No verses in ${code} have ${ts.length > 1 ? 'all of those words' : 'that word'}.`;
+}
+function searchClick(e) {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.sn) { const r = ANN.get(b.dataset.sn); if (r) editStudy(r, false); return; }
+  if (!b.dataset.b) return;
+  closeSheet();
+  if (+b.dataset.v) render.to = +b.dataset.v;
+  go(b.dataset.b, +b.dataset.c);
+}
+
 /* ---------- updates and the changelog ---------- */
 const APP_VER = CHANGELOG[0].v;
 const clDate = d => fmtDate(new Date(d + 'T12:00:00+08:00'));
@@ -742,6 +839,7 @@ async function init() {
   $('#close').addEventListener('click', closeSheet);
   $('#back').addEventListener('click', () => { if (SHEET === 'note') showNotes(); else if (SHEET === 'changelog') openSettings(); else showBooks(); });
   $('#notes').addEventListener('click', openNotes);
+  $('#search').addEventListener('click', openSearch);
   $('#sheetBody').addEventListener('change', e => {
     if (e.target.id !== 'fromTpl' || !e.target.value) return;
     const t = templates().find(x => x.k === e.target.value); if (t) newNote(t.body);
@@ -749,6 +847,7 @@ async function init() {
   $('#sheet').addEventListener('click', e => { if (e.target === e.currentTarget) closeSheet(); });
   $('#sheetBody').addEventListener('click', e => {
     if (SHEET === 'notes') { notesClick(e); return; }
+    if (SHEET === 'search') { searchClick(e); return; }
     const t = e.target.closest('button[data-b]'); if (!t) return;
     if (t.dataset.c) { closeSheet(); go(t.dataset.b, +t.dataset.c); } else showChapters(t.dataset.b);
   });
