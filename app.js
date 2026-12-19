@@ -14,11 +14,13 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 
 function save() { store.set('pb.prefs', { left: S.left, right: S.right, book: S.book, ch: S.ch, fs: S.fs }); }
 
+const fetchJSON = url => fetch(url).then(r => { if (!r.ok) throw new Error(r.status + ' ' + url); return r.json(); });
 async function getJSON(url) {
-  if (cache.has(url)) return cache.get(url);
-  const p = fetch(url).then(r => { if (!r.ok) throw new Error(r.status + ' ' + url); return r.json(); });
+  if (cache.has(url)) { const p = cache.get(url); cache.delete(url); cache.set(url, p); return p; }
+  const p = fetchJSON(url);
   cache.set(url, p);
   p.catch(() => cache.delete(url));
+  for (const k of cache.keys()) { if (cache.size <= 16) break; if (k.startsWith('data/') && k !== 'data/index.json') cache.delete(k); }
   return p;
 }
 const bookFile = (tr, id) => getJSON(`data/${tr}/${id}.json`);
@@ -163,7 +165,8 @@ async function render(scroll = true) {
   inkLayout();
   if (render.to) { const v = render.to; render.to = 0; const el = document.getElementById('v' + v); if (el) { if (el.scrollIntoView) el.scrollIntoView({ block: 'center' }); selectVerse(v); } }
   const bi = IDX.books.findIndex(x => x.id === S.book);
-  if (S.ch === b.chapters && IDX.books[bi + 1]) for (const tr of new Set([S.left, S.right])) bookFile(tr, IDX.books[bi + 1].id).catch(() => {});
+  const nb = S.ch === b.chapters ? IDX.books[bi + 1] : S.ch === 1 ? IDX.books[bi - 1] : null;
+  if (nb) for (const tr of new Set([S.left, S.right])) bookFile(tr, nb.id).catch(() => {});
 }
 
 function go(book, ch, push = true) {
@@ -625,21 +628,36 @@ async function runSearch() {
   }
   const tr = FIND.scope, code = trName(tr).code;
   stat.textContent = `Searching ${code}…`;
-  for (let i = 0; i < IDX.books.length; i++) {
-    const b = IDX.books[i];
-    let d; try { d = await bookFile(tr, b.id); } catch { continue; }
-    if (run !== FIND.run) return;
-    d.chapters.forEach((ch, ci) => (ch.v || []).forEach((raw, vi) => {
-      if (!raw || raw[0] === '@' || raw === '~') return;
-      const txt = plainVerse(raw);
-      if (!has(txt)) return;
-      count++;
-      if (count <= MAX) items.push(`<li><button data-b="${b.id}" data-c="${ci + 1}" data-v="${vi + 1}"><b>${esc(`${b.name} ${ci + 1}:${vi + 1}`)}</b><span lang="en">${marked(txt, ts)}</span></button></li>`);
-    }));
-    if (i % 6 === 5) { stat.textContent = `Searching ${code}… ${b.name}`; await new Promise(r => setTimeout(r, 0)); if (run !== FIND.run) return; }
+  const idx = await searchIndex(tr, b => { if (run === FIND.run) stat.textContent = `Searching ${code}… ${b.name}`; });
+  if (run !== FIND.run || !idx) return;
+  for (const e of idx) {
+    if (!ts.every(t => e.n.includes(t))) continue;
+    count++;
+    if (count <= MAX) { const b = bookInfo(e.b); items.push(`<li><button data-b="${e.b}" data-c="${e.c}" data-v="${e.v}"><b>${esc(`${b.name} ${e.c}:${e.v}`)}</b><span lang="en">${marked(e.t, ts)}</span></button></li>`); }
   }
   list.innerHTML = items.join('');
   stat.textContent = count ? `${count} ${count === 1 ? 'verse' : 'verses'} in ${code}${count > MAX ? `, showing the first ${MAX}. Add a word to narrow it down.` : '.'}` : `No verses in ${code} have ${ts.length > 1 ? 'all of those words' : 'that word'}.`;
+}
+const SIDX = new Map();
+function searchIndex(tr, progress) {
+  if (SIDX.has(tr)) return SIDX.get(tr);
+  const p = (async () => {
+    const out = [];
+    for (let i = 0; i < IDX.books.length; i++) {
+      const b = IDX.books[i], url = `data/${tr}/${b.id}.json`;
+      let d; try { d = await (cache.get(url) || fetchJSON(url)); } catch { SIDX.delete(tr); return null; }
+      d.chapters.forEach((ch, ci) => (ch.v || []).forEach((raw, vi) => {
+        if (!raw || raw[0] === '@' || raw === '~') return;
+        const t = plainVerse(raw);
+        out.push({ b: b.id, c: ci + 1, v: vi + 1, t, n: norm(t) });
+      }));
+      if (i % 6 === 5) { progress(b); await new Promise(r => setTimeout(r, 0)); }
+    }
+    for (const k of SIDX.keys()) if (k !== tr) SIDX.delete(k);
+    return out;
+  })();
+  SIDX.set(tr, p);
+  return p;
 }
 function searchClick(e) {
   const b = e.target.closest('button'); if (!b) return;
@@ -809,10 +827,29 @@ function inkTools() {
   er.addEventListener('click', () => { INK.erase = !INK.erase; inkTools.sync(); });
   un.addEventListener('click', inkUndo);
   inkTools.sync();
-  let t = 0; addEventListener('resize', () => { clearTimeout(t); t = setTimeout(inkLayout, 150); });
+  let t = 0;
+  addEventListener('resize', () => {
+    if (innerWidth !== keepPlace.w && keepPlace.id) { keepPlace(); keepPlace.w = innerWidth; }
+    clearTimeout(t); t = setTimeout(() => { inkLayout(); if (keepPlace.id) keepPlace(); }, 150);
+  });
+  let q = 0;
+  addEventListener('scroll', () => { if (!q && !keepPlace.busy) q = requestAnimationFrame(() => { q = 0; notePlace(); }); }, { passive: true });
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => inkLayout());
 }
 inkTools.sync = () => {};
+function notePlace() {
+  if (keepPlace.w && innerWidth !== keepPlace.w) return;
+  keepPlace.w = innerWidth;
+  const top = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--topH')) || 65) + 60;
+  const rows = document.querySelectorAll('#rows .row');
+  for (const r of rows) { const bx = r.getBoundingClientRect(); if (bx.bottom > top) { keepPlace.id = r.id; keepPlace.off = bx.top; return; } }
+}
+function keepPlace() {
+  const el = document.getElementById(keepPlace.id); if (!el) return;
+  keepPlace.busy = true;
+  window.scrollBy(0, el.getBoundingClientRect().top - keepPlace.off);
+  requestAnimationFrame(() => { keepPlace.busy = false; });
+}
 
 async function init() {
   setFs(0);

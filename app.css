@@ -271,3 +271,4 @@ body.erasing .inklayer{cursor:cell}
 .slist .go b{font-size:16px;color:var(--accent)}
 .slist mark{background:var(--h1);color:inherit;border-radius:3px;padding:0 1px}
 @media (max-width:440px){.dock{gap:2px;padding:5px}.dock button,.dock .wide{min-width:40px;padding:0 8px}.dock .sep{margin:0 2px}}
+@media (orientation:portrait) and (min-width:701px){:root{--m:clamp(112px,14.5vw,150px);--gut:14px}.mh{padding:12px 10px}.tx{hyphenate-limit-chars:7 3 3}.top{gap:10px}}

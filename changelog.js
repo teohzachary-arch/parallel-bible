@@ -1,5 +1,11 @@
 // Newest first. Each update adds one entry at the top, and sw.js gets the same version in its cache name.
 const CHANGELOG = [
+  { v: '1.5', d: '2026-12-19', items: [
+    'Portrait on iPad: slimmer margins give the two translations more room when you hold the iPad upright.',
+    'Turning the iPad keeps you on the verse you were reading.',
+    'Faster search: after the first search in a translation, later searches in it are almost instant.',
+    'Uses less memory on long reading sessions, and loads the previous book ahead of time when you are on chapter 1.'
+  ] },
   { v: '1.4', d: '2026-12-18', items: [
     'Search: find a word or a phrase in any of the four translations, or search your margin and study notes. Tap a result to jump to that verse.',
     'Type a reference like John 3:16 or 1 Cor 13 in search to go straight there.'

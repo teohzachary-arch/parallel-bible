@@ -1,4 +1,4 @@
-const SHELL = 'pb-shell-1.4';
+const SHELL = 'pb-shell-1.5';
 const DATA = 'pb-data-v1';
 const SHELL_FILES = [
   './', 'index.html', 'app.css', 'app.js', 'changelog.js', 'manifest.webmanifest',
